@@ -1,0 +1,35 @@
+# Ablation: frozen DINOv2-small encoder on PushT. Requires network on first run.
+name: dinov2_ablation_t4
+data:
+  source: lerobot
+  repo_id: lerobot/pusht
+  revision: v3.0
+  image_keys: [observation.image]
+  image_size: 98
+  frame_skip: 1
+  horizon: 4
+  video_backend: pyav
+  num_workers: 2
+model:
+  encoder: dinov2_small
+  embed_dim: 128
+  predictor_hidden: 256
+  predictor_layers: 3
+  freeze_encoder: true
+train:
+  steps: 6000
+  batch_size: 24
+  lr: 0.0003
+  amp: true
+  amp_dtype: fp16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 500
+  checkpoint_dir: outputs/dinov2_ablation_t4/checkpoints
+  log_dir: outputs/dinov2_ablation_t4/logs
+eval:
+  batch_size: 24
+  max_batches: 30
+  planning: true
+  output_dir: outputs/dinov2_ablation_t4/eval

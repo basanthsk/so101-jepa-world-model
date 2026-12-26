@@ -1,0 +1,38 @@
+# PushT on Colab Pro L4 (24 GB): ViT-Tiny, longer horizon.
+name: pusht_l4
+data:
+  source: lerobot
+  repo_id: lerobot/pusht
+  revision: v3.0
+  image_keys: [observation.image]
+  image_size: 128
+  frame_skip: 1
+  horizon: 8
+  video_backend: pyav
+  num_workers: 2
+model:
+  encoder: vit_tiny
+  embed_dim: 192
+  predictor_hidden: 384
+  predictor_layers: 3
+  vit_patch_size: 8
+  vit_depth: 6
+  vit_heads: 4
+train:
+  steps: 12000
+  batch_size: 48
+  grad_accum: 1
+  lr: 0.0003
+  amp: true
+  amp_dtype: bf16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 500
+  checkpoint_dir: outputs/pusht_l4/checkpoints
+  log_dir: outputs/pusht_l4/logs
+eval:
+  batch_size: 32
+  max_batches: 50
+  planning: true
+  output_dir: outputs/pusht_l4/eval

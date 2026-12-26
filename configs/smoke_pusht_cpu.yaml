@@ -1,0 +1,35 @@
+# Short real-data CPU run on two PushT episodes. Used to verify the LeRobot path.
+name: smoke_pusht_cpu
+data:
+  source: lerobot
+  repo_id: lerobot/pusht
+  revision: v3.0
+  max_episodes: 4
+  image_keys: [observation.image]
+  image_size: 64
+  frame_skip: 2
+  horizon: 2
+  video_backend: pyav
+  num_workers: 0
+model:
+  encoder: cnn
+  embed_dim: 64
+  predictor_hidden: 128
+  predictor_layers: 2
+  cnn_channels: [16, 32, 64]
+train:
+  steps: 30
+  batch_size: 4
+  lr: 0.0003
+  amp: false
+  device: cpu
+  seed: 0
+  log_every: 10
+  ckpt_every: 15
+  checkpoint_dir: outputs/smoke_pusht_cpu/checkpoints
+  log_dir: outputs/smoke_pusht_cpu/logs
+eval:
+  batch_size: 4
+  max_batches: 4
+  planning: false
+  output_dir: outputs/smoke_pusht_cpu/eval

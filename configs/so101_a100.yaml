@@ -1,0 +1,39 @@
+# Headline Stage 2 run on Colab Pro A100 (40 GB): ViT-S, 224 px, both cameras, horizon 12.
+name: so101_a100
+data:
+  source: lerobot
+  repo_id: lerobot/svla_so101_pickplace
+  revision: v3.0
+  image_keys: [observation.images.up, observation.images.side]
+  image_size: 224
+  frame_skip: 2
+  horizon: 12
+  video_backend: pyav
+  num_workers: 4
+model:
+  encoder: vit_small
+  embed_dim: 384
+  predictor_hidden: 768
+  predictor_layers: 4
+  vit_patch_size: 16
+  vit_depth: 12
+  vit_heads: 6
+train:
+  steps: 20000
+  batch_size: 24
+  grad_accum: 2
+  lr: 0.0002
+  ema_tau: 0.996
+  amp: true
+  amp_dtype: bf16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 500
+  checkpoint_dir: outputs/so101_a100/checkpoints
+  log_dir: outputs/so101_a100/logs
+eval:
+  batch_size: 16
+  max_batches: 50
+  planning: false
+  output_dir: outputs/so101_a100/eval

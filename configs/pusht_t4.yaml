@@ -1,0 +1,38 @@
+# Stage 1 debug run on a free Colab/Kaggle T4 (16 GB). Target: about 1-2 hours.
+name: pusht_t4
+data:
+  source: lerobot
+  repo_id: lerobot/pusht
+  revision: v3.0
+  image_keys: [observation.image]
+  image_size: 96
+  frame_skip: 1
+  horizon: 4
+  video_backend: pyav
+  num_workers: 2
+model:
+  encoder: cnn
+  embed_dim: 128
+  predictor_hidden: 256
+  predictor_layers: 3
+  cnn_channels: [32, 64, 128, 256]
+train:
+  steps: 8000
+  batch_size: 32
+  grad_accum: 1
+  lr: 0.0003
+  ema_tau: 0.996
+  amp: true
+  amp_dtype: fp16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 500
+  checkpoint_dir: outputs/pusht_t4/checkpoints
+  log_dir: outputs/pusht_t4/logs
+eval:
+  batch_size: 32
+  max_batches: 40
+  planning: true
+  planning_episodes: 4
+  output_dir: outputs/pusht_t4/eval

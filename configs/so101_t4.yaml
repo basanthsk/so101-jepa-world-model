@@ -1,0 +1,36 @@
+# Stage 2 fallback on T4: real SO-101 pick-place, one camera, 96 px, frame skip 3.
+name: so101_t4
+data:
+  source: lerobot
+  repo_id: lerobot/svla_so101_pickplace
+  revision: v3.0
+  image_keys: [observation.images.up]
+  image_size: 96
+  frame_skip: 3
+  horizon: 4
+  video_backend: pyav
+  num_workers: 2
+model:
+  encoder: cnn
+  embed_dim: 128
+  predictor_hidden: 256
+  predictor_layers: 3
+  cnn_channels: [32, 64, 128, 256]
+train:
+  steps: 6000
+  batch_size: 16
+  grad_accum: 2
+  lr: 0.0003
+  amp: true
+  amp_dtype: fp16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 250
+  checkpoint_dir: outputs/so101_t4/checkpoints
+  log_dir: outputs/so101_t4/logs
+eval:
+  batch_size: 16
+  max_batches: 30
+  planning: false
+  output_dir: outputs/so101_t4/eval

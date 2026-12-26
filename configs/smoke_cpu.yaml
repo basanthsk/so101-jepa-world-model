@@ -1,0 +1,45 @@
+# CPU smoke test: synthetic windows, tiny CNN, finishes in minutes.
+name: smoke_cpu
+data:
+  source: synthetic
+  image_size: 32
+  frame_skip: 1
+  horizon: 2
+  synthetic_episodes: 8
+  synthetic_length: 20
+  num_workers: 0
+  normalize_state_action: false
+model:
+  encoder: cnn
+  embed_dim: 32
+  predictor_hidden: 64
+  predictor_layers: 2
+  cnn_channels: [16, 32, 64]
+loss:
+  pred_weight: 1.0
+  var_weight: 1.0
+  cov_weight: 0.04
+  no_action_weight: 0.25
+train:
+  steps: 40
+  batch_size: 8
+  grad_accum: 1
+  lr: 0.001
+  amp: false
+  device: cpu
+  seed: 0
+  log_every: 10
+  ckpt_every: 20
+  checkpoint_dir: outputs/smoke_cpu/checkpoints
+  log_dir: outputs/smoke_cpu/logs
+  resume: true
+  wandb: false
+eval:
+  batch_size: 8
+  max_batches: 8
+  planning: true
+  planning_episodes: 2
+  cem_iters: 2
+  cem_samples: 16
+  cem_elites: 4
+  output_dir: outputs/smoke_cpu/eval

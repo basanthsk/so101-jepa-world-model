@@ -1,0 +1,35 @@
+# Optional simulated SO-101 blue-cube task on L4.
+name: so101_sim_blue_cube_l4
+data:
+  source: lerobot
+  repo_id: lerobot/so101_sim_blue_cube
+  revision: v3.0
+  image_keys: [observation.images.front]
+  image_size: 128
+  frame_skip: 3
+  horizon: 8
+  video_backend: pyav
+  num_workers: 2
+model:
+  encoder: vit_small
+  embed_dim: 384
+  predictor_hidden: 768
+  predictor_layers: 4
+train:
+  steps: 12000
+  batch_size: 16
+  grad_accum: 2
+  lr: 0.0002
+  amp: true
+  amp_dtype: bf16
+  device: auto
+  seed: 0
+  log_every: 50
+  ckpt_every: 500
+  checkpoint_dir: outputs/so101_sim_blue_cube_l4/checkpoints
+  log_dir: outputs/so101_sim_blue_cube_l4/logs
+eval:
+  batch_size: 16
+  max_batches: 40
+  planning: false
+  output_dir: outputs/so101_sim_blue_cube_l4/eval
