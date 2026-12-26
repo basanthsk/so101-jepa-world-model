@@ -30,17 +30,27 @@ def write(name: str, cells: list) -> None:
     print(f"wrote {path}")
 
 
-COLAB_SETUP = r'''
-# Works on Colab and locally. On Colab, clone your GitHub repo first.
+REPO_SLUG = "basanthsk/so101-jepa-world-model"
+REPO_URL = f"https://github.com/{REPO_SLUG}.git"
+COLAB_BADGE = "https://colab.research.google.com/assets/colab-badge.svg"
+
+COLAB_SETUP = rf'''
+# Clone the GitHub repo on Colab and install it. Safe to rerun.
 import os, sys, subprocess
 from pathlib import Path
 
 IN_COLAB = "google.colab" in sys.modules
-REPO_URL = os.environ.get("JEPA_WM_REPO", "https://github.com/GITHUB_USERNAME/REPO_NAME.git")
-ROOT = Path("/content/REPO_NAME") if IN_COLAB else Path.cwd()
-if IN_COLAB and not (ROOT / "pyproject.toml").exists():
-    subprocess.check_call(["git", "clone", REPO_URL, str(ROOT)])
+REPO_URL = "{REPO_URL}"
+if IN_COLAB:
+    ROOT = Path("/content/so101-jepa-world-model")
+    if not (ROOT / "pyproject.toml").exists():
+        subprocess.check_call(["git", "clone", "--depth", "1", REPO_URL, str(ROOT)])
+else:
+    ROOT = Path.cwd()
+    if not (ROOT / "pyproject.toml").exists() and (ROOT.parent / "pyproject.toml").exists():
+        ROOT = ROOT.parent
 os.chdir(ROOT)
+subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-e", "."])
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 print("repo root:", ROOT)
@@ -57,11 +67,9 @@ def main() -> None:
                 "# 01 — Explore LeRobot data\n\n"
                 "Inspect `lerobot/pusht` (Stage 1) and optionally `lerobot/svla_so101_pickplace` (Stage 2) "
                 "through the LeRobot 0.7 `LeRobotDataset` API.\n\n"
-                "[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
-                "(https://colab.research.google.com/github/GITHUB_USERNAME/REPO_NAME/blob/main/notebooks/01_explore_data.ipynb)\n\n"
-                "Replace `GITHUB_USERNAME/REPO_NAME` after the repo is on GitHub."
+                f"[![Open In Colab]({COLAB_BADGE})]"
+                f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/01_explore_data.ipynb)"
             ),
-            code("%pip install -q 'lerobot[dataset]==0.7.1' matplotlib pillow"),
             code(COLAB_SETUP),
             code(
                 "from lerobot.datasets import LeRobotDataset\n"
@@ -107,18 +115,17 @@ def main() -> None:
     write(
         "02_train_colab.ipynb",
         [
+            code(COLAB_SETUP),
             md(
                 "# 02 — Train on Colab (resume-safe)\n\n"
-                "One-click path: install, mount Drive, train, resume after a disconnect.\n\n"
-                "[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
-                "(https://colab.research.google.com/github/GITHUB_USERNAME/REPO_NAME/blob/main/notebooks/02_train_colab.ipynb)\n\n"
-                "Replace `GITHUB_USERNAME/REPO_NAME` after the repo is on GitHub.\n\n"
+                "Open in Colab, pick a GPU runtime, then Run all. The first cell clones "
+                f"`https://github.com/{REPO_SLUG}` and installs the package.\n\n"
+                f"[![Open In Colab]({COLAB_BADGE})]"
+                f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/02_train_colab.ipynb)\n\n"
                 "**Runtime:** GPU. Prefer L4 or A100 on Colab Pro. T4 configs remain as fallbacks."
             ),
-            code(COLAB_SETUP),
             code(
-                "import sys, subprocess, torch\n"
-                "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-e', '.'])\n"
+                "import torch\n"
                 "print('cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')\n"
                 "if torch.cuda.is_available():\n"
                 "    print('bf16', torch.cuda.is_bf16_supported())\n"
@@ -176,15 +183,10 @@ def main() -> None:
                 "# 03 — Evaluate\n\n"
                 "Horizon error vs copy-last and no-action baselines, collapse diagnostics, linear probe, "
                 "and the experimental PushT CEM demo.\n\n"
-                "[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]"
-                "(https://colab.research.google.com/github/GITHUB_USERNAME/REPO_NAME/blob/main/notebooks/03_evaluate.ipynb)\n\n"
-                "Replace `GITHUB_USERNAME/REPO_NAME` after the repo is on GitHub."
+                f"[![Open In Colab]({COLAB_BADGE})]"
+                f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/03_evaluate.ipynb)"
             ),
             code(COLAB_SETUP),
-            code(
-                "import sys, subprocess\n"
-                "subprocess.check_call([sys.executable, '-m', 'pip', 'install', '-q', '-e', '.'])\n"
-            ),
             code(
                 "from pathlib import Path\n"
                 "import sys\n"

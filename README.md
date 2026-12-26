@@ -1,12 +1,14 @@
 # Action-conditioned JEPA world model for LeRobot
 
+## Quickstart in 3 steps
+
+1. Open the training notebook in Colab: [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/basanthsk/so101-jepa-world-model/blob/main/notebooks/02_train_colab.ipynb)
+2. Choose a GPU runtime: Runtime → Change runtime type → GPU. L4 or A100 is preferred; T4 works with the `*_t4.yaml` configs.
+3. Run all. The first cell clones `https://github.com/basanthsk/so101-jepa-world-model` and installs the package. Colab will ask once for Google Drive access so checkpoints survive a disconnect.
+
 A small latent world model for robot trajectories. It reads Hugging Face LeRobot datasets, predicts future embeddings from images, proprioceptive state, and actions, and evaluates those predictions against simple baselines. The code is sized for Google Colab and Kaggle GPUs, including sessions that disconnect.
 
 Author: Basanth Kalanoor.
-
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/GITHUB_USERNAME/REPO_NAME/blob/main/notebooks/02_train_colab.ipynb)
-
-Replace `GITHUB_USERNAME/REPO_NAME` in the badge and in the notebooks after this repository is on GitHub. Until then the badge is a placeholder.
 
 ## Why this exists
 
@@ -194,9 +196,9 @@ The PushT smoke probe can look strong because the pusher position is visible and
 
 ## Colab steps
 
-1. Push this repository to GitHub and replace `GITHUB_USERNAME/REPO_NAME` in the notebooks and README badges.
-2. Open `notebooks/02_train_colab.ipynb` in Colab. Runtime → Change runtime type → GPU. Prefer L4 or A100 on Colab Pro. T4 works with the `*_t4.yaml` configs.
-3. Run the cells in order. The notebook installs the package, mounts Drive at `/content/drive/MyDrive/jepa_wm`, and trains with resume enabled.
+1. Open `notebooks/02_train_colab.ipynb` in Colab from the badge at the top of this README.
+2. Runtime → Change runtime type → GPU. Prefer L4 or A100 on Colab Pro. T4 works with the `*_t4.yaml` configs.
+3. Run all. The first cell clones the GitHub repo and installs the package, then the notebook mounts Drive at `/content/drive/MyDrive/jepa_wm` and trains with resume enabled.
 4. Leave `CONFIG = 'configs/pusht_t4.yaml'` for the first GPU run. On L4 or A100, switch to `configs/so101_l4.yaml` or `configs/so101_a100.yaml` for the headline experiment.
 5. If the session disconnects, reconnect, rerun the notebook, and leave `train.resume=true`. Training continues from `last.pt` on Drive.
 6. Open `notebooks/03_evaluate.ipynb`, point it at the same config and Drive checkpoint directory, and save the plots.
