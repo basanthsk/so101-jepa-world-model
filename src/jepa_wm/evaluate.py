@@ -11,12 +11,14 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import torch
-from torch.utils.data import DataLoader
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, Subset
 
 from jepa_wm.checkpoint import latest_checkpoint, load_checkpoint
 from jepa_wm.config import ExperimentConfig
 from jepa_wm.data import Normalizer, build_datasets, make_loader
 from jepa_wm.losses import collapse_stats
+from jepa_wm.metrics import action_gain, action_gain_per_horizon, mse_per_horizon, shuffle_actions
 from jepa_wm.models.jepa import JEPAWorldModel
 from jepa_wm.planning import cem_plan, try_pusht_env_rollout
 from jepa_wm.train import build_model
@@ -51,7 +53,7 @@ def collect_eval_tensors(
     max_batches: int,
 ) -> dict[str, torch.Tensor]:
     model.eval()
-    online, target, visual, states, actions = [], [], [], [], []
+    online, target, visual, states, actions, images = [], [], [], [], [], []
     for i, batch in enumerate(loader):
         if i >= max_batches:
             break
@@ -64,12 +66,14 @@ def collect_eval_tensors(
         visual.append(vis.cpu())
         states.append(batch["state"].cpu())
         actions.append(batch["action"].cpu())
+        images.append(batch["images"][:, 0, 0].cpu())
     return {
         "online": torch.cat(online, dim=0),
         "target": torch.cat(target, dim=0),
         "visual": torch.cat(visual, dim=0),
         "state": torch.cat(states, dim=0),
         "action": torch.cat(actions, dim=0),
+        "image": torch.cat(images, dim=0),
     }
 
 
@@ -81,17 +85,28 @@ def horizon_errors(model: JEPAWorldModel, tensors: dict[str, torch.Tensor], devi
     state = tensors["state"].to(device)
     action = tensors["action"].to(device)
     horizon = action.shape[1]
-    pred = model.rollout(online[:, 0], action, state[:, :-1], use_actions=True)
-    no_action = model.rollout(online[:, 0], action, state[:, :-1], use_actions=False)
+    state0 = state[:, 0]
+    pred = model.rollout(online[:, 0], action, state0, use_actions=True)
+    no_action = model.rollout(online[:, 0], action, state0, use_actions=False)
+    shuffled = model.rollout(online[:, 0], shuffle_actions(action), state0, use_actions=True)
     copy_last = online[:, :1].expand_as(pred)
     target_future = target[:, 1:]
-    def mse_per_h(a: torch.Tensor, b: torch.Tensor) -> list[float]:
-        err = (a - b).pow(2).mean(dim=(0, 2))
-        return [float(x) for x in err.cpu()]
+    model_err = mse_per_horizon(pred, target_future)
+    no_action_err = mse_per_horizon(no_action, target_future)
+    copy_err = mse_per_horizon(copy_last, target_future)
+    shuffled_err = mse_per_horizon(shuffled, target_future)
     return {
-        "model": mse_per_h(pred, target_future),
-        "copy_last": mse_per_h(copy_last, target_future),
-        "no_action": mse_per_h(no_action, target_future),
+        "model": model_err,
+        "copy_last": copy_err,
+        "no_action": no_action_err,
+        "shuffled_action": shuffled_err,
+        "action_gain": action_gain_per_horizon(model_err, no_action_err),
+        "action_gain_vs_copy_last": action_gain_per_horizon(model_err, copy_err),
+        "action_gain_vs_shuffled": action_gain_per_horizon(model_err, shuffled_err),
+        "mean_action_gain": action_gain(
+            float(sum(model_err) / len(model_err)),
+            float(sum(no_action_err) / len(no_action_err)),
+        ),
         "horizon": list(range(1, horizon + 1)),
     }
 
@@ -102,11 +117,61 @@ def _plot_horizon(errors: dict[str, list[float]], path: Path) -> None:
     ax.plot(xs, errors["model"], marker="o", label="action-conditioned JEPA")
     ax.plot(xs, errors["copy_last"], marker="s", label="copy last latent")
     ax.plot(xs, errors["no_action"], marker="^", label="no-action predictor")
+    if "shuffled_action" in errors:
+        ax.plot(xs, errors["shuffled_action"], marker="x", label="shuffled actions")
     ax.set_xlabel("Rollout horizon (model steps)")
     ax.set_ylabel("Latent MSE vs EMA target")
     ax.set_title("Latent prediction error vs horizon")
     ax.legend()
     ax.grid(True, alpha=0.3)
+    fig.tight_layout()
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
+def _pca_2d(z: torch.Tensor) -> torch.Tensor:
+    x = z.float()
+    x = x - x.mean(dim=0, keepdim=True)
+    # Economy SVD is enough for a 2-D scatter of held-out embeddings.
+    _, _, vh = torch.linalg.svd(x, full_matrices=False)
+    return x @ vh[:2].T
+
+
+def _plot_latent_pca(z: torch.Tensor, path: Path) -> None:
+    coords = _pca_2d(z).cpu()
+    fig, ax = plt.subplots(figsize=(5.5, 4.5))
+    sc = ax.scatter(coords[:, 0], coords[:, 1], c=torch.arange(coords.shape[0]), cmap="viridis", s=12)
+    fig.colorbar(sc, ax=ax, label="eval window index")
+    ax.set_xlabel("PC1")
+    ax.set_ylabel("PC2")
+    ax.set_title("Held-out latent PCA")
+    fig.tight_layout()
+    fig.savefig(path, dpi=140)
+    plt.close(fig)
+
+
+def _plot_nearest_neighbors(images: torch.Tensor, z: torch.Tensor, path: Path, n_queries: int = 4) -> None:
+    """Show each query frame and its nearest held-out latent neighbor."""
+    n = min(n_queries, images.shape[0])
+    if n < 2:
+        return
+    z = F.normalize(z.float(), dim=-1)
+    sim = z @ z.T
+    sim.fill_diagonal_(-1.0)
+    nn_idx = sim.argmax(dim=1)
+    fig, axes = plt.subplots(2, n, figsize=(2.2 * n, 4.4))
+    if n == 1:
+        axes = axes.reshape(2, 1)
+    for col in range(n):
+        query = images[col].permute(1, 2, 0).clamp(0, 1).numpy()
+        neigh = images[int(nn_idx[col])].permute(1, 2, 0).clamp(0, 1).numpy()
+        axes[0, col].imshow(query)
+        axes[0, col].set_title(f"query {col}")
+        axes[0, col].axis("off")
+        axes[1, col].imshow(neigh)
+        axes[1, col].set_title(f"nn {int(nn_idx[col])}")
+        axes[1, col].axis("off")
+    fig.suptitle("Latent nearest neighbors")
     fig.tight_layout()
     fig.savefig(path, dpi=140)
     plt.close(fig)
@@ -149,7 +214,16 @@ def evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     _, eval_ds, _, info = build_datasets(cfg.data)
-    loader = make_loader(eval_ds, cfg.eval.batch_size, shuffle=False, num_workers=cfg.data.num_workers)
+    # Eval windows are stored in episode order. The first batches are adjacent
+    # frames, which makes collapse stats look worse than the held-out set.
+    # Score evenly spaced windows instead.
+    n_keep = min(len(eval_ds), max(1, cfg.eval.max_batches * cfg.eval.batch_size))
+    if n_keep < len(eval_ds):
+        indices = torch.linspace(0, len(eval_ds) - 1, steps=n_keep).round().long().unique().tolist()
+        eval_view = Subset(eval_ds, indices)
+    else:
+        eval_view = eval_ds
+    loader = make_loader(eval_view, cfg.eval.batch_size, shuffle=False, num_workers=cfg.data.num_workers)
     model, meta, normalizer = load_trained_model(cfg, device)
     tensors = collect_eval_tensors(model, loader, device, cfg.eval.max_batches)
     errors = horizon_errors(model, tensors, device)
@@ -165,6 +239,9 @@ def evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
 
     _plot_horizon(errors, out_dir / "horizon_error.png")
     _plot_collapse(flat_z.std(dim=0, unbiased=False), out_dir / "embedding_std.png")
+    _plot_latent_pca(flat_z, out_dir / "latent_pca.png")
+    if "image" in tensors:
+        _plot_nearest_neighbors(tensors["image"], flat_z, out_dir / "latent_nn.png")
 
     planning_result: dict[str, Any] | None = None
     if cfg.eval.planning:
@@ -175,20 +252,56 @@ def evaluate(cfg: ExperimentConfig) -> dict[str, Any]:
         "step": meta["step"],
         "n_eval_windows_used": int(tensors["online"].shape[0]),
         "horizon_mse": errors,
+        "action_gain": errors["action_gain"],
+        "mean_action_gain": errors["mean_action_gain"],
         "collapse": collapse,
         "linear_probe_state": probe,
         "planning": planning_result,
+        "results_table": _results_table(errors),
         "notes": [
             "Horizon MSE compares predicted latents to the EMA target encoder.",
             "copy_last repeats the current online latent.",
             "no_action uses a separately trained predictor that never sees actions.",
+            "shuffled_action rolls the same model with another window's action sequence.",
+            "action_gain = (no_action_error - pred_error) / no_action_error at each horizon.",
+            "The predictor sees start proprioception only. Future ground-truth state is not an input.",
             "Planning is experimental and scores latent distance, not task success, unless gym-pusht is installed.",
             "The linear probe maps the visual embedding (before state fusion) to robot state.",
         ],
     }
     (out_dir / "metrics.json").write_text(json.dumps(report, indent=2))
+    print(_format_results_table(errors))
     print(json.dumps(report, indent=2))
     return report
+
+
+def _results_table(errors: dict[str, list[float]]) -> list[dict[str, float]]:
+    rows = []
+    for i, horizon in enumerate(errors["horizon"]):
+        rows.append(
+            {
+                "horizon": horizon,
+                "pred_error": errors["model"][i],
+                "no_action_error": errors["no_action"][i],
+                "copy_last_error": errors["copy_last"][i],
+                "shuffled_action_error": errors["shuffled_action"][i],
+                "action_gain": errors["action_gain"][i],
+            }
+        )
+    return rows
+
+
+def _format_results_table(errors: dict[str, list[float]]) -> str:
+    lines = [
+        "horizon | pred error | no-action error | copy-last | shuffled actions | action gain",
+        "--- | --- | --- | --- | --- | ---",
+    ]
+    for row in _results_table(errors):
+        lines.append(
+            f"{int(row['horizon'])} | {row['pred_error']:.4f} | {row['no_action_error']:.4f} | "
+            f"{row['copy_last_error']:.4f} | {row['shuffled_action_error']:.4f} | {100.0 * row['action_gain']:.1f}%"
+        )
+    return "\n".join(lines)
 
 
 def _run_planning(

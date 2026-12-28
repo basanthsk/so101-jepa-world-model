@@ -1,4 +1,8 @@
-"""Generate the three portfolio notebooks."""
+"""Generate the portfolio notebooks.
+
+Notebook 02 is left unchanged: it was edited on Colab and the training API
+it calls is still valid. Notebook 04 is the SO-101 pick-and-place run.
+"""
 
 from __future__ import annotations
 
@@ -58,6 +62,126 @@ print("colab:", IN_COLAB)
 '''
 
 
+def write_so101_notebook() -> None:
+    write(
+        "04_so101_pickplace_colab.ipynb",
+        [
+            md(
+                "# 04 — SO-101 pick-and-place on Colab\n\n"
+                "Headline run on `lerobot/svla_so101_pickplace`. The notebook clones the repo, "
+                "picks `so101_t4`, `so101_l4`, or `so101_a100` from the detected GPU, trains with "
+                "Drive checkpoints, then evaluates action gain against the no-action, copy-last, "
+                "and shuffled-action baselines.\n\n"
+                f"[![Open In Colab]({COLAB_BADGE})]"
+                f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/04_so101_pickplace_colab.ipynb)\n\n"
+                "**Runtime:** GPU. A free T4 uses `configs/so101_t4.yaml` and is sized for about 60–90 minutes. "
+                "L4 and A100 select the larger configs automatically."
+            ),
+            code(COLAB_SETUP),
+            code(
+                "import torch\n"
+                "gpu = torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu'\n"
+                "print('cuda', torch.cuda.is_available(), gpu)\n"
+                "if torch.cuda.is_available():\n"
+                "    print('bf16', torch.cuda.is_bf16_supported())\n"
+                "name = gpu.upper()\n"
+                "if 'A100' in name:\n"
+                "    CONFIG = 'configs/so101_a100.yaml'\n"
+                "elif 'L4' in name:\n"
+                "    CONFIG = 'configs/so101_l4.yaml'\n"
+                "else:\n"
+                "    CONFIG = 'configs/so101_t4.yaml'\n"
+                "print('selected config:', CONFIG)\n"
+            ),
+            code(
+                "# Mount Drive so checkpoints and plots survive a Colab disconnect.\n"
+                "from pathlib import Path\n"
+                "import sys\n"
+                "DRIVE = Path('/content/drive/MyDrive/jepa_wm')\n"
+                "if 'google.colab' in sys.modules:\n"
+                "    from google.colab import drive\n"
+                "    drive.mount('/content/drive')\n"
+                "    DRIVE.mkdir(parents=True, exist_ok=True)\n"
+                "    CKPT = DRIVE / 'checkpoints' / Path(CONFIG).stem\n"
+                "    LOGS = DRIVE / 'logs' / Path(CONFIG).stem\n"
+                "    EVAL = DRIVE / 'eval' / Path(CONFIG).stem\n"
+                "else:\n"
+                "    CKPT = Path('outputs') / Path(CONFIG).stem / 'checkpoints'\n"
+                "    LOGS = Path('outputs') / Path(CONFIG).stem / 'logs'\n"
+                "    EVAL = Path('outputs') / Path(CONFIG).stem / 'eval'\n"
+                "for path in (CKPT, LOGS, EVAL):\n"
+                "    path.mkdir(parents=True, exist_ok=True)\n"
+                "print('checkpoints:', CKPT)\n"
+                "print('eval:', EVAL)\n"
+            ),
+            md(
+                "Training resumes from `last.pt` when that file is already on Drive. "
+                "If the session disconnects, reconnect and Run all again."
+            ),
+            code(
+                "from jepa_wm.config import load_config\n"
+                "from jepa_wm.train import train\n\n"
+                "cfg = load_config(CONFIG, overrides=[\n"
+                "    f'train.checkpoint_dir={CKPT}',\n"
+                "    f'train.log_dir={LOGS}',\n"
+                "    'train.resume=true',\n"
+                "])\n"
+                "summary = train(cfg)\n"
+                "print('held-out action gain:', summary.get('action_gain'))\n"
+                "print('action gain by horizon:', summary.get('action_gain_by_horizon'))\n"
+                "summary['final_metrics']\n"
+            ),
+            code(
+                "from jepa_wm.evaluate import evaluate\n\n"
+                "cfg = load_config(CONFIG, overrides=[\n"
+                "    f'train.checkpoint_dir={CKPT}',\n"
+                "    f'eval.output_dir={EVAL}',\n"
+                "])\n"
+                "report = evaluate(cfg)\n"
+            ),
+            md(
+                "## Results\n\n"
+                "Action gain is `(no-action error - pred error) / no-action error`. "
+                "A world model that uses actions should show a positive gain, and the gain should "
+                "usually grow with horizon because a one-step copy of the current frame gets worse "
+                "as the arm moves. Copy-last and shuffled-action errors are the other checks. "
+                "These numbers are measured by this run. Do not paste CPU smoke numbers here."
+            ),
+            code(
+                "from IPython.display import Markdown, display\n\n"
+                "rows = report['results_table']\n"
+                "lines = [\n"
+                "    '| Horizon | Pred error | No-action error | Copy-last baseline | Shuffled actions | Action gain |',\n"
+                "    '| --- | --- | --- | --- | --- | --- |',\n"
+                "]\n"
+                "for row in rows:\n"
+                "    lines.append(\n"
+                "        f\"| {int(row['horizon'])} | {row['pred_error']:.4f} | {row['no_action_error']:.4f} | \"\n"
+                "        f\"{row['copy_last_error']:.4f} | {row['shuffled_action_error']:.4f} | \"\n"
+                "        f\"{100.0 * row['action_gain']:.1f}% |\"\n"
+                "    )\n"
+                "collapse = report['collapse']\n"
+                "lines.append('')\n"
+                "lines.append(\n"
+                "    f\"Embedding std mean {collapse['embed_std_mean']:.3f}, \"\n"
+                "    f\"min {collapse['embed_std_min']:.3f}, \"\n"
+                "    f\"fraction of dims below 0.1: {collapse['frac_dims_std_below_0.1']:.3f}, \"\n"
+                "    f\"effective rank {collapse['effective_rank']:.2f} / {collapse['embed_dim']}.\"\n"
+                ")\n"
+                "display(Markdown('\\n'.join(lines)))\n"
+                "print('saved plots to', EVAL)\n"
+            ),
+            code(
+                "from IPython.display import Image, display\n"
+                "for name in ['horizon_error.png', 'latent_pca.png', 'latent_nn.png', 'embedding_std.png']:\n"
+                "    path = EVAL / name\n"
+                "    if path.exists():\n"
+                "        display(Image(filename=str(path)))\n"
+            ),
+        ],
+    )
+
+
 def main() -> None:
     NB.mkdir(exist_ok=True)
     write(
@@ -112,77 +236,14 @@ def main() -> None:
             ),
         ],
     )
-    write(
-        "02_train_colab.ipynb",
-        [
-            code(COLAB_SETUP),
-            md(
-                "# 02 — Train on Colab (resume-safe)\n\n"
-                "Open in Colab, pick a GPU runtime, then Run all. The first cell clones "
-                f"`https://github.com/{REPO_SLUG}` and installs the package.\n\n"
-                f"[![Open In Colab]({COLAB_BADGE})]"
-                f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/02_train_colab.ipynb)\n\n"
-                "**Runtime:** GPU. Prefer L4 or A100 on Colab Pro. T4 configs remain as fallbacks."
-            ),
-            code(
-                "import torch\n"
-                "print('cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'cpu')\n"
-                "if torch.cuda.is_available():\n"
-                "    print('bf16', torch.cuda.is_bf16_supported())\n"
-            ),
-            code(
-                "# Mount Drive so checkpoints survive a Colab disconnect.\n"
-                "from pathlib import Path\n"
-                "import sys\n"
-                "DRIVE = Path('/content/drive/MyDrive/jepa_wm')\n"
-                "if 'google.colab' in sys.modules:\n"
-                "    from google.colab import drive\n"
-                "    drive.mount('/content/drive')\n"
-                "    DRIVE.mkdir(parents=True, exist_ok=True)\n"
-                "    CKPT = DRIVE / 'checkpoints'\n"
-                "    LOGS = DRIVE / 'logs'\n"
-                "else:\n"
-                "    CKPT = Path('outputs/colab/checkpoints')\n"
-                "    LOGS = Path('outputs/colab/logs')\n"
-                "CKPT.mkdir(parents=True, exist_ok=True)\n"
-                "LOGS.mkdir(parents=True, exist_ok=True)\n"
-                "print('checkpoints:', CKPT)\n"
-            ),
-            md(
-                "## Choose a config\n\n"
-                "| GPU | Stage 1 | Stage 2 headline |\n"
-                "| --- | --- | --- |\n"
-                "| T4 16 GB | `configs/pusht_t4.yaml` | `configs/so101_t4.yaml` |\n"
-                "| L4 24 GB | `configs/pusht_l4.yaml` | `configs/so101_l4.yaml` |\n"
-                "| A100 40 GB | `configs/pusht_a100.yaml` | `configs/so101_a100.yaml` |\n\n"
-                "Start with PushT. After that run looks sane, switch `CONFIG` to the SO-101 headline config."
-            ),
-            code(
-                "CONFIG = 'configs/pusht_t4.yaml'  # change to so101_l4.yaml or so101_a100.yaml on Colab Pro\n"
-                "from jepa_wm.config import load_config\n"
-                "from jepa_wm.train import train\n\n"
-                "cfg = load_config(CONFIG, overrides=[\n"
-                "    f'train.checkpoint_dir={CKPT / Path(CONFIG).stem}',\n"
-                "    f'train.log_dir={LOGS / Path(CONFIG).stem}',\n"
-                "    'train.resume=true',\n"
-                "])\n"
-                "summary = train(cfg)\n"
-                "summary\n"
-            ),
-            md(
-                "If the session dies, reconnect, rerun the cells above, and leave `train.resume=true`. "
-                "Training continues from `last.pt` on Drive."
-            ),
-            code("%load_ext tensorboard\n%tensorboard --logdir {LOGS}"),
-        ],
-    )
+    # notebooks/02_train_colab.ipynb stays as the Colab-edited file. train() is still compatible.
     write(
         "03_evaluate.ipynb",
         [
             md(
                 "# 03 — Evaluate\n\n"
-                "Horizon error vs copy-last and no-action baselines, collapse diagnostics, linear probe, "
-                "and the experimental PushT CEM demo.\n\n"
+                "Horizon error vs copy-last, no-action, and shuffled-action baselines, action gain, "
+                "collapse diagnostics, latent PCA, linear probe, and the experimental PushT CEM demo.\n\n"
                 f"[![Open In Colab]({COLAB_BADGE})]"
                 f"(https://colab.research.google.com/github/{REPO_SLUG}/blob/main/notebooks/03_evaluate.ipynb)"
             ),
@@ -207,7 +268,7 @@ def main() -> None:
             ),
             code(
                 "from IPython.display import Image, display\n"
-                "for name in ['horizon_error.png', 'embedding_std.png', 'planning_cem.png']:\n"
+                "for name in ['horizon_error.png', 'embedding_std.png', 'latent_pca.png', 'latent_nn.png', 'planning_cem.png']:\n"
                 "    path = OUT / name\n"
                 "    if path.exists():\n"
                 "        display(Image(filename=str(path)))\n"
@@ -218,6 +279,7 @@ def main() -> None:
             ),
         ],
     )
+    write_so101_notebook()
 
 
 if __name__ == "__main__":

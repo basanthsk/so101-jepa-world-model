@@ -1,4 +1,4 @@
-# Short real-data CPU run on two PushT episodes. Used to verify the LeRobot path.
+# Short real-data CPU run on four PushT episodes. Used to verify the LeRobot path.
 name: smoke_pusht_cpu
 data:
   source: lerobot
@@ -8,7 +8,7 @@ data:
   image_keys: [observation.image]
   image_size: 64
   frame_skip: 2
-  horizon: 2
+  horizon: 4
   video_backend: pyav
   num_workers: 0
 model:
@@ -17,6 +17,12 @@ model:
   predictor_hidden: 128
   predictor_layers: 2
   cnn_channels: [16, 32, 64]
+loss:
+  pred_weight: 1.0
+  var_weight: 1.0
+  cov_weight: 0.04
+  no_action_weight: 0.25
+  inv_dyn_weight: 0.25
 train:
   steps: 30
   batch_size: 4

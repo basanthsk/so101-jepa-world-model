@@ -16,8 +16,15 @@ def test_cpu_smoke_train_and_eval(tmp_path: Path):
     cfg.eval.planning = False
     summary = train(cfg)
     assert summary["steps"] == 8
+    assert "action_gain" in summary
+    assert "action_gain_by_horizon" in summary
+    assert len(summary["action_gain_by_horizon"]) == cfg.data.horizon
     assert (tmp_path / "ckpt" / "last.pt").exists()
     report = evaluate(cfg)
     assert "horizon_mse" in report
+    assert "action_gain" in report
+    assert len(report["action_gain"]) == cfg.data.horizon
+    assert "shuffled_action" in report["horizon_mse"]
     assert (tmp_path / "eval" / "metrics.json").exists()
     assert (tmp_path / "eval" / "horizon_error.png").exists()
+    assert (tmp_path / "eval" / "latent_pca.png").exists()

@@ -1,4 +1,6 @@
-# Stage 2 fallback on T4: real SO-101 pick-place, one camera, 96 px, frame skip 3.
+# Stage 2 T4 fallback: SO-101 pick-place, one camera, 96 px.
+# Sized for a free Colab T4 session of about 60-90 minutes, including download.
+# Horizon 8 at frame_skip 3 is 0.8 s of 30 fps video. Eval is split by episode.
 name: so101_t4
 data:
   source: lerobot
@@ -7,20 +9,30 @@ data:
   image_keys: [observation.images.up]
   image_size: 96
   frame_skip: 3
-  horizon: 4
+  horizon: 8
   video_backend: pyav
   num_workers: 2
+  augment: true
 model:
   encoder: cnn
   embed_dim: 128
   predictor_hidden: 256
   predictor_layers: 3
   cnn_channels: [32, 64, 128, 256]
+  dropout: 0.1
+loss:
+  pred_weight: 1.0
+  var_weight: 1.0
+  cov_weight: 0.04
+  no_action_weight: 0.25
+  inv_dyn_weight: 0.25
 train:
-  steps: 6000
+  steps: 4500
   batch_size: 16
   grad_accum: 2
   lr: 0.0003
+  weight_decay: 0.0001
+  ema_tau: 0.996
   amp: true
   amp_dtype: fp16
   device: auto

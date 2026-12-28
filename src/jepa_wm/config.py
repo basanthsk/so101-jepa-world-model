@@ -24,6 +24,7 @@ class DataConfig:
     video_backend: str = "pyav"
     num_workers: int = 0
     normalize_state_action: bool = True
+    augment: bool = False
     # Synthetic dataset knobs (CPU tests / smoke without the Hub).
     synthetic_episodes: int = 8
     synthetic_length: int = 24
@@ -52,6 +53,11 @@ class LossConfig:
     cov_weight: float = 0.04
     var_target: float = 1.0
     no_action_weight: float = 0.25
+    inv_dyn_weight: float = 0.25
+    action_contrast_weight: float = 0.5
+    action_contrast_margin: float = 0.02
+    visual_state_weight: float = 1.0
+    next_state_weight: float = 1.0
 
 
 @dataclass

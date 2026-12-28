@@ -6,8 +6,8 @@ data:
   revision: v3.0
   image_keys: [observation.image]
   image_size: 98
-  frame_skip: 1
-  horizon: 4
+  frame_skip: 2
+  horizon: 8
   video_backend: pyav
   num_workers: 2
 model:

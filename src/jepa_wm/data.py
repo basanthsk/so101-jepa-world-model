@@ -52,6 +52,31 @@ def _as_float_image(image: torch.Tensor) -> torch.Tensor:
     return image
 
 
+def augment_window(images: torch.Tensor) -> torch.Tensor:
+    """Temporally consistent crop and color jitter for one window.
+
+    images: [T, Cam, C, H, W] in 0..1. The same crop and color transform is
+    applied to every frame and camera so the action, not the augmentation,
+    explains the change between steps.
+    """
+    t, cam, c, h, w = images.shape
+    flat = images.reshape(t * cam, c, h, w)
+    # Random resized crop covering about 90% of the frame, then resize back.
+    scale = 0.9
+    crop_h = max(1, int(round(h * scale)))
+    crop_w = max(1, int(round(w * scale)))
+    top = int(torch.randint(0, h - crop_h + 1, (1,)).item())
+    left = int(torch.randint(0, w - crop_w + 1, (1,)).item())
+    flat = flat[:, :, top : top + crop_h, left : left + crop_w]
+    flat = F.interpolate(flat, size=(h, w), mode="bilinear", align_corners=False)
+    brightness = 1.0 + float(torch.empty(1).uniform_(-0.15, 0.15))
+    contrast = 1.0 + float(torch.empty(1).uniform_(-0.15, 0.15))
+    mean = flat.mean(dim=(-2, -1), keepdim=True)
+    flat = (flat - mean) * contrast + mean
+    flat = (flat * brightness).clamp(0.0, 1.0)
+    return flat.reshape(t, cam, c, h, w)
+
+
 def resize_image(image: torch.Tensor, size: int) -> torch.Tensor:
     image = _as_float_image(image)
     if image.shape[-1] == size and image.shape[-2] == size:
@@ -194,6 +219,7 @@ class WindowDataset(Dataset):
         self.state_dim = _feature_dim(dataset.features, "observation.state")
         self.action_dim = _feature_dim(dataset.features, "action")
         self.normalizer = normalizer or build_normalizer(dataset, cfg.normalize_state_action)
+        self.augment = False
         self.fps = int(getattr(dataset, "fps", 10))
         span = cfg.horizon * cfg.frame_skip
         self.starts: list[int] = []
@@ -231,8 +257,11 @@ class WindowDataset(Dataset):
                     action = torch.as_tensor(act_frame["action"], dtype=torch.float32).reshape(-1)
                     chunk.append(self.normalizer.normalize_action(action))
                 actions.append(torch.cat(chunk, dim=0))
+        images_t = torch.stack(images, dim=0)
+        if self.augment:
+            images_t = augment_window(images_t)
         return {
-            "images": torch.stack(images, dim=0),
+            "images": images_t,
             "state": torch.stack(states, dim=0),
             "action": torch.stack(actions, dim=0),
         }
@@ -273,7 +302,10 @@ class SyntheticRobotDataset(Dataset):
         for ep in range(episodes):
             pos = rng.uniform(0.2, 0.8, size=(state_dim,)).astype(np.float32)
             for t in range(length):
-                action = rng.normal(0.0, 0.05, size=(action_dim,)).astype(np.float32)
+                # Large enough that the square moves several pixels per step.
+                # Tiny actions made consecutive frames nearly identical, so a
+                # copy of the current latent hid whether the predictor used actions.
+                action = rng.normal(0.0, 0.12, size=(action_dim,)).astype(np.float32)
                 image = _draw_agent(pos[:2], image_size)
                 self._frames.append(
                     {
@@ -344,7 +376,10 @@ def build_datasets(cfg: DataConfig) -> tuple[WindowDataset, WindowDataset, Norma
         raise ValueError(f"Unknown data.source {cfg.source!r}")
 
     normalizer = build_normalizer(raw, cfg.normalize_state_action)
-    full = WindowDataset(raw, cfg, normalizer)
+    train_full = WindowDataset(raw, cfg, normalizer)
+    train_full.augment = bool(cfg.augment)
+    eval_full = WindowDataset(raw, cfg, normalizer)
+    eval_full.augment = False
     # Episode-level split: last 20% of windows is a weak split, so split by episode.
     spans = episode_spans(raw)
     n_eval_ep = max(1, len(spans) // 5) if len(spans) > 1 else 0
@@ -358,27 +393,27 @@ def build_datasets(cfg: DataConfig) -> tuple[WindowDataset, WindowDataset, Norma
         last = length - 1 - span
         for t in range(max(0, last + 1)):
             start_to_ep[rel_start + t] = ep
-    for start in full.starts:
+    for start in train_full.starts:
         if start_to_ep.get(start) in eval_eps:
             eval_starts.append(start)
         else:
             train_starts.append(start)
     if not train_starts:
-        train_starts = list(full.starts)
+        train_starts = list(train_full.starts)
     if not eval_starts:
-        eval_starts = list(full.starts[-max(1, len(full.starts) // 5) :])
+        eval_starts = list(train_full.starts[-max(1, len(train_full.starts) // 5) :])
 
-    train_ds = _SubsetWindows(full, train_starts)
-    eval_ds = _SubsetWindows(full, eval_starts)
+    train_ds = _SubsetWindows(train_full, train_starts)
+    eval_ds = _SubsetWindows(eval_full, eval_starts)
     info = {
-        "image_keys": full.image_keys,
-        "state_dim": full.state_dim,
-        "action_dim": full.action_dim,
-        "n_cameras": len(full.image_keys),
-        "fps": full.fps,
+        "image_keys": train_full.image_keys,
+        "state_dim": train_full.state_dim,
+        "action_dim": train_full.action_dim,
+        "n_cameras": len(train_full.image_keys),
+        "fps": train_full.fps,
         "train_windows": len(train_ds),
         "eval_windows": len(eval_ds),
-        "chunk_action_dim": full.action_dim * cfg.frame_skip,
+        "chunk_action_dim": train_full.action_dim * cfg.frame_skip,
     }
     return train_ds, eval_ds, normalizer, info
 

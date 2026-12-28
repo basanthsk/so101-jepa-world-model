@@ -187,8 +187,13 @@ class ObservationEncoder(nn.Module):
         self.fuse = nn.Sequential(
             nn.Linear(embed_dim * 2, embed_dim),
             nn.GELU(),
-            nn.LayerNorm(embed_dim),
         )
+        self.fuse_norm = nn.LayerNorm(embed_dim)
+
+    def fuse_prenorm(self, images: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+        vis = self.encode_visual(images)
+        proprio = self.state_mlp(state)
+        return self.fuse(torch.cat([vis, proprio], dim=-1))
 
     def encode_visual(self, images: torch.Tensor) -> torch.Tensor:
         """images: [B, Cam, C, H, W] or [B, C, H, W] -> [B, D_vis]."""
@@ -200,6 +205,7 @@ class ObservationEncoder(nn.Module):
 
     def forward(self, images: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
         """images: [B, Cam, C, H, W] or [B, C, H, W]; state: [B, S]."""
-        vis = self.encode_visual(images)
-        proprio = self.state_mlp(state)
-        return self.fuse(torch.cat([vis, proprio], dim=-1))
+        # LayerNorm keeps the latent scale stable. VICReg is also applied to the
+        # pre-norm features so the norm cannot hide a collapsed code and then
+        # amplify frame-to-frame noise.
+        return self.fuse_norm(self.fuse_prenorm(images, state))
