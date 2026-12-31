@@ -1,4 +1,5 @@
 # Stage 1 debug run on a free Colab/Kaggle T4 (16 GB). Target: about 1-2 hours.
+# Horizon 8 and frame_skip 2 make a 1-step copy of the current frame a weak baseline.
 name: pusht_t4
 data:
   source: lerobot
@@ -6,8 +7,8 @@ data:
   revision: v3.0
   image_keys: [observation.image]
   image_size: 96
-  frame_skip: 1
-  horizon: 4
+  frame_skip: 2
+  horizon: 8
   video_backend: pyav
   num_workers: 2
 model:
@@ -16,6 +17,12 @@ model:
   predictor_hidden: 256
   predictor_layers: 3
   cnn_channels: [32, 64, 128, 256]
+loss:
+  pred_weight: 1.0
+  var_weight: 1.0
+  cov_weight: 0.04
+  no_action_weight: 0.25
+  inv_dyn_weight: 0.25
 train:
   steps: 8000
   batch_size: 32

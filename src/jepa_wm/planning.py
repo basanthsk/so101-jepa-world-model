@@ -48,10 +48,9 @@ def cem_plan(
         candidates = mean[:, None] + std[:, None] * noise
         flat_actions = candidates.reshape(batch * samples, horizon, action_dim)
         z0 = model.encode(images, state, target=False).repeat_interleave(samples, dim=0)
-        # Open-loop: reuse the start state at every predicted step. The model was
-        # trained with true intermediate states; this is a known approximation.
-        states = state.repeat_interleave(samples, dim=0)[:, None, :].expand(-1, horizon, -1)
-        pred = model.rollout(z0, flat_actions, states, use_actions=True)
+        # Open-loop: the predictor is trained with start proprioception only.
+        state0 = state.repeat_interleave(samples, dim=0)
+        pred = model.rollout(z0, flat_actions, state0, use_actions=True)
         z_final = pred[:, -1]
         cost = (z_final - z_goal.repeat_interleave(samples, dim=0)).pow(2).mean(dim=-1)
         cost = cost.reshape(batch, samples)
@@ -74,10 +73,9 @@ def cem_plan(
         best_cost = torch.minimum(best_cost, min_cost)
 
     z0 = model.encode(images, state, target=False)
-    states = state[:, None, :].expand(-1, horizon, -1)
-    planned = model.rollout(z0, best_actions, states, use_actions=True)[:, -1]
+    planned = model.rollout(z0, best_actions, state, use_actions=True)[:, -1]
     random_actions = torch.randn_like(best_actions)
-    random_final = model.rollout(z0, random_actions, states, use_actions=True)[:, -1]
+    random_final = model.rollout(z0, random_actions, state, use_actions=True)[:, -1]
     return {
         "actions": best_actions,
         "planned_cost": (planned - z_goal).pow(2).mean(dim=-1),

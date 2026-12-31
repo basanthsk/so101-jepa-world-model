@@ -1,7 +1,7 @@
 import torch
 
 from jepa_wm.config import DataConfig
-from jepa_wm.data import SyntheticRobotDataset, WindowDataset, build_datasets, infer_image_keys
+from jepa_wm.data import SyntheticRobotDataset, WindowDataset, augment_window, build_datasets, infer_image_keys
 
 
 class MockLeRobot:
@@ -82,3 +82,11 @@ def test_synthetic_build_datasets_split():
     assert normalizer.state_mean.shape == (2,)
     raw = SyntheticRobotDataset(episodes=2, length=8)
     assert len(raw) == 16
+
+
+def test_augment_window_keeps_shape_and_range():
+    images = torch.rand(3, 1, 3, 16, 16)
+    out = augment_window(images)
+    assert out.shape == images.shape
+    assert float(out.min()) >= 0.0
+    assert float(out.max()) <= 1.0

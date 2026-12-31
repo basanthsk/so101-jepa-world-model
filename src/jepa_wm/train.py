@@ -14,6 +14,7 @@ from jepa_wm.checkpoint import latest_checkpoint, load_checkpoint, restore_rng, 
 from jepa_wm.config import ExperimentConfig, save_config
 from jepa_wm.data import build_datasets, make_loader
 from jepa_wm.losses import collapse_stats
+from jepa_wm.metrics import action_gain, action_gain_per_horizon, mean_mse, mse_per_horizon, shuffle_actions
 from jepa_wm.models.jepa import JEPAWorldModel
 from jepa_wm.utils import count_parameters, move_batch, resolve_amp_dtype, resolve_device, seed_everything
 
@@ -147,11 +148,28 @@ def train(cfg: ExperimentConfig) -> dict[str, Any]:
             "no_action_loss": float(torch.stack([m["no_action_loss"] for m in accum_metrics]).mean()),
             "var_loss": float(torch.stack([m["var_loss"] for m in accum_metrics]).mean()),
             "cov_loss": float(torch.stack([m["cov_loss"] for m in accum_metrics]).mean()),
+            "inv_dyn_loss": float(torch.stack([m["inv_dyn_loss"] for m in accum_metrics]).mean()),
+            "action_contrast_loss": float(torch.stack([m["action_contrast_loss"] for m in accum_metrics]).mean()),
+            "visual_state_loss": float(torch.stack([m["visual_state_loss"] for m in accum_metrics]).mean()),
+            "next_state_loss": float(torch.stack([m["next_state_loss"] for m in accum_metrics]).mean()),
+            "pred_mse": float(torch.stack([m["pred_mse"] for m in accum_metrics]).mean()),
+            "no_action_mse": float(torch.stack([m["no_action_mse"] for m in accum_metrics]).mean()),
+            "copy_last_mse": float(torch.stack([m["copy_last_mse"] for m in accum_metrics]).mean()),
+            "shuffled_action_mse": float(torch.stack([m["shuffled_action_mse"] for m in accum_metrics]).mean()),
             "ema_tau": tau,
         }
+        metrics["action_gain"] = action_gain(metrics["pred_mse"], metrics["no_action_mse"])
+        metrics["action_gain_vs_shuffled"] = action_gain(metrics["pred_mse"], metrics["shuffled_action_mse"])
         metrics.update(collapse_stats(accum_metrics[-1]["online_z"]))
+        target_stats = collapse_stats(accum_metrics[-1]["target_z"])
+        metrics["target_std_mean"] = target_stats["embed_std_mean"]
+        metrics["target_std_min"] = target_stats["embed_std_min"]
         last_metrics = metrics
-        progress.set_postfix(loss=f"{metrics['loss']:.4f}", pred=f"{metrics['pred_loss']:.4f}")
+        progress.set_postfix(
+            loss=f"{metrics['loss']:.4f}",
+            pred=f"{metrics['pred_loss']:.4f}",
+            gain=f"{metrics['action_gain']:.3f}",
+        )
 
         if (step + 1) % cfg.train.log_every == 0 or step == start_step:
             if writer is not None:
@@ -162,6 +180,7 @@ def train(cfg: ExperimentConfig) -> dict[str, Any]:
             print(
                 f"step {step + 1}/{cfg.train.steps} "
                 f"loss={metrics['loss']:.4f} pred={metrics['pred_loss']:.4f} "
+                f"gain={metrics['action_gain']:.3f} "
                 f"std={metrics['embed_std_mean']:.3f}"
             )
 
@@ -187,11 +206,15 @@ def train(cfg: ExperimentConfig) -> dict[str, Any]:
             )
 
     elapsed = time.time() - t0
+    held_out = _held_out_action_metrics(model, eval_ds, cfg, device)
     summary = {
         "steps": cfg.train.steps,
         "elapsed_sec": elapsed,
         "device": str(device),
         "final_metrics": last_metrics,
+        "action_gain": held_out["action_gain"],
+        "action_gain_by_horizon": held_out["action_gain_by_horizon"],
+        "held_out": held_out,
         "checkpoint": str(ckpt_dir / "last.pt"),
         "eval_windows": len(eval_ds),
     }
@@ -202,3 +225,83 @@ def train(cfg: ExperimentConfig) -> dict[str, Any]:
         wandb.finish()
     print(json.dumps(summary, indent=2))
     return summary
+
+
+@torch.no_grad()
+def _held_out_action_metrics(
+    model: JEPAWorldModel,
+    eval_ds,
+    cfg: ExperimentConfig,
+    device: torch.device,
+    max_batches: int = 8,
+) -> dict[str, Any]:
+    """Short held-out pass so train() reports action gain, not only the last train batch."""
+    model.eval()
+    n_keep = min(len(eval_ds), max(1, max_batches * cfg.eval.batch_size))
+    if n_keep < len(eval_ds):
+        indices = torch.linspace(0, len(eval_ds) - 1, steps=n_keep).round().long().unique().tolist()
+        eval_view = torch.utils.data.Subset(eval_ds, indices)
+    else:
+        eval_view = eval_ds
+    loader = make_loader(eval_view, cfg.eval.batch_size, shuffle=False, num_workers=0)
+    preds, no_actions, copies, shuffleds, targets, online0 = [], [], [], [], [], []
+    for i, batch in enumerate(loader):
+        if i >= max_batches:
+            break
+        batch = move_batch(batch, device)
+        online_z = model.encode_sequence(batch["images"], batch["state"], target=False)
+        target_z = model.encode_sequence(batch["images"], batch["state"], target=True)
+        state0 = batch["state"][:, 0]
+        pred = model.rollout(online_z[:, 0], batch["action"], state0, use_actions=True)
+        no_action = model.rollout(online_z[:, 0], batch["action"], state0, use_actions=False)
+        shuffled = model.rollout(online_z[:, 0], shuffle_actions(batch["action"]), state0, use_actions=True)
+        copy_last = online_z[:, :1].expand_as(pred)
+        target_future = target_z[:, 1:]
+        preds.append(pred.cpu())
+        no_actions.append(no_action.cpu())
+        copies.append(copy_last.cpu())
+        shuffleds.append(shuffled.cpu())
+        targets.append(target_future.cpu())
+        online0.append(online_z[:, 0].cpu())
+    model.train()
+    if not preds:
+        return {
+            "n_windows": 0,
+            "pred_mse": float("nan"),
+            "no_action_mse": float("nan"),
+            "copy_last_mse": float("nan"),
+            "shuffled_action_mse": float("nan"),
+            "action_gain": float("nan"),
+            "action_gain_by_horizon": [],
+            "horizon_mse": {},
+            "collapse": {},
+        }
+    pred = torch.cat(preds, dim=0)
+    no_action = torch.cat(no_actions, dim=0)
+    copy_last = torch.cat(copies, dim=0)
+    shuffled = torch.cat(shuffleds, dim=0)
+    target = torch.cat(targets, dim=0)
+    pred_h = mse_per_horizon(pred, target)
+    no_action_h = mse_per_horizon(no_action, target)
+    copy_h = mse_per_horizon(copy_last, target)
+    shuffled_h = mse_per_horizon(shuffled, target)
+    pred_mse = mean_mse(pred, target)
+    no_action_mse = mean_mse(no_action, target)
+    return {
+        "n_windows": int(pred.shape[0]),
+        "pred_mse": pred_mse,
+        "no_action_mse": no_action_mse,
+        "copy_last_mse": mean_mse(copy_last, target),
+        "shuffled_action_mse": mean_mse(shuffled, target),
+        "action_gain": action_gain(pred_mse, no_action_mse),
+        "action_gain_vs_shuffled": action_gain(pred_mse, mean_mse(shuffled, target)),
+        "action_gain_by_horizon": action_gain_per_horizon(pred_h, no_action_h),
+        "horizon_mse": {
+            "horizon": list(range(1, pred.shape[1] + 1)),
+            "model": pred_h,
+            "no_action": no_action_h,
+            "copy_last": copy_h,
+            "shuffled_action": shuffled_h,
+        },
+        "collapse": collapse_stats(torch.cat(online0, dim=0)),
+    }
